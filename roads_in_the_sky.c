@@ -275,7 +275,9 @@ static uint32_t apply_effect(int idx) {
         break;
     case FX_PFOG:
         hr |= rs(ROADS_RS_FOGENABLE, 1); hr |= rs(ROADS_RS_FOGTABLEMODE, ROADS_D3DFOG_EXP);
-        hr |= rs(ROADS_RS_FOGDENSITY, fbits(0.5f));
+        /* EXP fog is exp(-density*d): with the public start/end span the
+         * equivalent density is the inverse of (end - start). */
+        hr |= rs(ROADS_RS_FOGDENSITY, fbits(1.0f / (FOG_END - FOG_START)));
         break;
     case FX_RFOG:
         hr |= rs(ROADS_RS_RANGEFOGENABLE, 1); hr |= rs(ROADS_RS_FOGENABLE, 1);
@@ -598,6 +600,7 @@ int main(void) {
 
     float ship_x = 0, ship_y = 0, vy = 0, z = 0;
     int dead = 0, won = 0, running = 1;
+    uint32_t cap_now = cap_base;
     uint32_t last = SDL_GetTicks(), fps_t = last, frames = 0;
     float fps = 0;
     uint32_t dead_since = 0;
@@ -613,10 +616,17 @@ int main(void) {
         const Uint8 *k = NULL;
         if (capture_mode) {
             /* Fixed timestep and fixed game state: identical pixels on every
-             * run, independent of windowing or audio timing. */
-            now = cap_base + (uint32_t)cap_frame++ * 16u;
-            dt = 1.0f / 60.0f;
+             * run, independent of windowing or audio timing.  The first frame
+             * uses the base time; later captures advance cumulatively so crash
+             * effects keep their relative timing across cases. */
             const cap_t *c = &caps[cap_i];
+            uint32_t dt_ms = cap_frame ? 16u : 0u;
+            if (cap_i + 1 < ncaps && caps[cap_i + 1].crash && !c->crash)
+                dt_ms = 100u;
+            cap_now += dt_ms;
+            now = cap_now;
+            cap_frame++;
+            dt = (float)dt_ms / 1000.0f;
             for (int i = 0; i < FX_COUNT; i++) roads_fx[i].enabled = c->mask[i] == '1';
             ship_x = 0; ship_y = 0; vy = 0; z = 16.5f * TILE_LEN;
             dead = c->crash; won = 0; nparts = 0;
@@ -744,7 +754,7 @@ int main(void) {
             if (roads_fx[FX_SPOTLIGHT].enabled) apply_effect(FX_SPOTLIGHT); else trycall("IDirect3DDevice9::LightEnable", 3, (uint32_t[]){dev,2,0});
             rs(ROADS_RS_FOGENABLE, roads_fx[FX_VFOG].enabled || roads_fx[FX_PFOG].enabled || roads_fx[FX_RFOG].enabled);
             rs(ROADS_RS_FOGCOLOR, FOG_COLOR);
-            if (roads_fx[FX_PFOG].enabled) { rs(ROADS_RS_FOGTABLEMODE, ROADS_D3DFOG_EXP); rs(ROADS_RS_FOGDENSITY, fbits(0.5f)); }
+            if (roads_fx[FX_PFOG].enabled) { rs(ROADS_RS_FOGTABLEMODE, ROADS_D3DFOG_EXP); rs(ROADS_RS_FOGDENSITY, fbits(1.0f / (FOG_END - FOG_START))); rs(ROADS_RS_FOGSTART, fbits(FOG_START)); rs(ROADS_RS_FOGEND, fbits(FOG_END)); }
             else if (roads_fx[FX_RFOG].enabled) { rs(ROADS_RS_FOGTABLEMODE, ROADS_D3DFOG_LINEAR); rs(ROADS_RS_RANGEFOGENABLE, 1); }
             else { rs(ROADS_RS_FOGTABLEMODE, ROADS_D3DFOG_LINEAR); rs(ROADS_RS_FOGSTART, fbits(FOG_START)); rs(ROADS_RS_FOGEND, fbits(FOG_END)); }
         } else {
@@ -923,7 +933,13 @@ int main(void) {
         set_rt(bb);
         shaders(0, 0);
         settex(0, 0);
-        rs(27, 1); rs(19, 5); rs(20, 6);
+        /* The HUD is screen-space UI: keep depth testing and blending
+         * deterministic even when scene effects toggled them earlier. */
+        rs(7, 0); rs(14, 0); rs(15, 0); rs(27, 0);
+        rs(ROADS_RS_COLORWRITEENABLE, 0x0F);
+        rs(ROADS_RS_FILLMODE, 2);
+        rs(ROADS_RS_DITHERENABLE, 0);
+        rs(ROADS_RS_FOGENABLE, 0);
         /* effect grid: 11 columns, colour = status, dimmed when toggled off */
         for (int i = 0; i < FX_COUNT; i++) {
             int col = i % 11, row = i / 11;
@@ -942,6 +958,7 @@ int main(void) {
         rs(27, roads_fx[FX_BLEND].enabled ? 1 : 0); rs(19, 5); rs(20, 6);
         rect(60, 56, 88, 84, 0x8000FF00u);
         rs(27, 0);
+        rs(ROADS_RS_FOGENABLE, 0);
         call("IDirect3DDevice9::EndScene", 1, (uint32_t[]){ dev });
         set_ds(ds);
         hle_d3d9_metal_read_pixels(0, 0, W, H, px, W * 4);

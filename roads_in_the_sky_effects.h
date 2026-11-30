@@ -361,10 +361,11 @@ static uint32_t roads_probe_effect(int idx, uint32_t dev, roads_copy_fn copy) {
         roads_rs(dev, ROADS_RS_STENCILENABLE, 0);
         break;
     case FX_ZBIAS:
+        /* DrawPrimitiveUP checks the same valid-state gate as DrawPrimitive;
+         * a depth-bias request therefore fails here before zero primitives. */
         hr  = roads_rs(dev, ROADS_RS_DEPTHBIAS, 4);
         hr |= roads_draw_empty(dev);
         roads_rs(dev, ROADS_RS_DEPTHBIAS, 0);
-        hr |= roads_rs(dev, ROADS_RS_SCISSORTESTENABLE, 1);
         break;
     case FX_POINTSPRITE:
         hr  = roads_rs(dev, ROADS_RS_POINTSPRITEENABLE, 1);
