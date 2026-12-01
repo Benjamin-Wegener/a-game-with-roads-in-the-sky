@@ -875,6 +875,13 @@ int main(void) {
         /* ---- post-processing ---- */
         rs(7, 0); rs(14, 0);
         for (uint32_t s = 0; s < 4; s++) { ss(s, 1, 3); ss(s, 2, 3); ss(s, 5, 2); ss(s, 6, 2); }
+        /* The post/bloom passes below blit a texture with the fixed-function
+         * pipeline (shaders(0,0)).  Stage 0 was left at SELECTARG1(DIFFUSE)
+         * for the 3D geometry (line ~787); an FFP blit must select the texture
+         * instead, otherwise it writes the full-white quad diffuse over the
+         * frame.  (The old HLE clobbered D3DTA_DIFFUSE to TEXTURE and hid this;
+         * the HLE is now spec-correct, so the blit must ask for TEXTURE.) */
+        sts(0, 1, 2); sts(0, 2, 2);   /* COLOROP SELECTARG1, COLORARG1 TEXTURE */
         uint32_t graded_src = scene_t;
         if (post) {
             graded_src = scene_t;
@@ -933,6 +940,11 @@ int main(void) {
         set_rt(bb);
         shaders(0, 0);
         settex(0, 0);
+        /* The HUD rects are FFP draws coloured by the per-vertex diffuse, so
+         * stage 0 must select DIFFUSE (the post-processing blits above left it
+         * on TEXTURE).  No texture is bound, so selecting TEXTURE would sample
+         * an unbound texture and the status colours would be lost. */
+        sts(0, 1, 2); sts(0, 2, 0);   /* COLOROP SELECTARG1, COLORARG1 DIFFUSE */
         /* The HUD is screen-space UI: keep depth testing and blending
          * deterministic even when scene effects toggled them earlier. */
         rs(7, 0); rs(14, 0); rs(15, 0); rs(27, 0);

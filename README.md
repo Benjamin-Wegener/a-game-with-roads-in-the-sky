@@ -4,11 +4,12 @@ A small 3D game drawn entirely through our Direct3D 9 HLE, used as a test
 suite for the HLE. Every effect is switchable at runtime and the HUD shows
 its state, so a wrong pixel can be traced to one effect.
 
-> **Status: experimental.** With all effects on (the default) the scene is now
-> clearly visible, but the effect HUD grid at the top left still renders black,
-> so the effect status colours cannot be read. "OK" in the effect status only
-> means that the defining D3D9/D3DX9 call returned `D3D_OK`; it does not mean the
-> visual result was checked.
+> **Status: experimental.** With all effects on (the default) the scene is
+> lit and readable, and the effect HUD grid at the top left shows its green and
+> red status colours. Fixing that needed a correction in the d3d9-hle fixed-function
+> stage defaults; make sure you build against a current d3d9-hle. "OK" in the
+> effect status only means that the defining D3D9/D3DX9 call returned `D3D_OK`;
+> it does not mean the visual result was checked beyond the pixel tests.
 
 ## Build and run
 
