@@ -4,9 +4,12 @@
  * traced to a single effect.  The effect list, keys and HUD order come from
  * roads_in_the_sky_effects.h (shared with the pixel test).
  *
- * Controls: Space = flap (one upward thrust per press), gravity pulls down,
- * the ship moves forward on its own, Left/Right steer.  After a crash one
- * Space press restarts (0.3 s lock).  R = restart, T = mute, Esc = quit.
+ * Controls: Space = jump (only from the ground, one thrust per landing),
+ * gravity pulls down, the ship moves forward on its own, Left/Right steer.
+ * After a crash one Space press restarts (0.3 s lock).  After the goal one
+ * Space press advances to the next level (level 1 <-> harder level 2).
+ * 1/2 = select level, N = next level after a win, R = restart, T = mute,
+ * Esc = quit.  Level 2 is longer, narrower and faster.
  * The effect keys toggle each effect; the HUD grid shows every effect's state
  * (green = OK, red = HLE missing, grey = not built) and the window title lists
  * the counts and the names that the HLE does not provide.
@@ -39,7 +42,8 @@ const uint32_t recomp_dispatch_count = 0;
 #define FOG_START 8.0f
 #define FOG_END 55.0f
 #define FOG_COLOR 0xFF0A0C24u
-#define SPEED 10.0f   /* fixed: one level, no up/down speed control */
+#define SPEED_L1 10.0f
+#define SPEED_L2 12.5f   /* level 2 is faster and therefore harder */
 static uint32_t dev;
 static uint32_t call(const char *n, int c, const uint32_t *a) {
     uint32_t h = hle_resolve(n);
@@ -63,9 +67,11 @@ static void *gcopy(const void *p, size_t n) { void *g = hle_alloc((uint32_t)n); 
 
 /* ---- effect state lives in the shared registry roads_fx[] --------------- */
 
-/* ---- track: one string per row, nearest first. '.' gap, colour letters
- * flat tiles, upper case = raised block (must be jumped over). */
-static const char *kTrack[] = {
+/* ---- tracks: one string per row, nearest first. '.' gap, colour letters
+ * flat tiles, upper case = raised block (must be jumped over).
+ * Level 1 is the gentle introduction; level 2 is longer, narrower and has
+ * more gaps and raised blocks, so it is clearly harder. */
+static const char *kTrack1[] = {
     "ggggggg","ggggggg","ggggggg","ggggggg","ggggggg","bbbbbbb","bbbbbbb","bbbbbbb",
     "..bbb..","..bbb..","..bbb..","yyyyyyy","yyyyyyy","y.....y","y.....y","yyyyyyy",
     "rrrrrrr","rrrRrrr","rrrrrrr","rrrrrrr","ccccccc","c.c.c.c","ccccccc","ccccccc",
@@ -74,7 +80,31 @@ static const char *kTrack[] = {
     "yy...yy","yy...yy","yy...yy","yyyyyyy","rrrrrrr","r.r.r.r","rrrrrrr","ccccccc",
     "ccccccc","ccCCCcc","ccccccc",".......","mmmmmmm","mmmmmmm","wwwwwww","wwwwwww",
 };
-#define NROWS ((int)(sizeof kTrack / sizeof *kTrack))
+static const char *kTrack2[] = {
+    "ggggggg","ggggggg","..ggg..","..ggg..","...g...","...g...","..GGG..","ggggggg",
+    "bbb.bbb","bbb.bbb",".bbBbb.","bbbbbbb",".b...b.",".b...b.","bbbbbbb","yyyYYYY",
+    "yyyYYYY","yy...yy",".y...y.",".yYYYy.","yyyyyyy","rrrrrrr","rrRRRrr","rrRRRrr",
+    "r.....r","r.....r","rrrrrrr","ccccccc",".cc.CC.",".cc.CC.","c.....c","ccccccc",
+    "...m...","..mMm..","..mMm..",".m...m.","mmmmmmm",".m.m.m.","mmmmmmm","GG.G.GG",
+    "GG.G.GG",".G...G.","ggggggg",".......",".......","..bBb..","bbbbbbb","bbBBBbb",
+    "b.....b","bbbbbbb","yyYyYYY","yy...yy",".y...y.","yyyyyyy","rrRRRrr","r.....r",
+    "r.RRR.r","rrrrrrr",".c...c.","ccCCCcc","c.....c","ccccccc",".......","...m...",
+    "..mMm..",".m...m.","mmmmmmm","mwWWWwm","mwWWWwm","mmmmmmm","wwwwwww","wwwwwww",
+};
+#define NROWS1 ((int)(sizeof kTrack1 / sizeof *kTrack1))
+#define NROWS2 ((int)(sizeof kTrack2 / sizeof *kTrack2))
+/* Active level state: the game and the capture path always go through these,
+ * so the track can be switched without touching the physics or rendering. */
+static int g_level = 0; /* 0 = level 1, 1 = level 2 (harder) */
+static const char **g_track = kTrack1;
+static int g_nrows = NROWS1;
+static float level_speed(void) { return g_level == 1 ? SPEED_L2 : SPEED_L1; }
+static void set_level(int lv) {
+    g_level = lv ? 1 : 0;
+    g_track = g_level ? kTrack2 : kTrack1;
+    g_nrows = g_level ? NROWS2 : NROWS1;
+}
+#define NROWS (g_nrows)
 
 static uint32_t tile_color(char t) {
     switch (t | 0x20) {
@@ -84,8 +114,8 @@ static uint32_t tile_color(char t) {
     }
 }
 static char tile_at(int row, int lane) {
-    if (row < 0 || row >= NROWS || lane < 0 || lane >= LANES) return '.';
-    return kTrack[row][lane];
+    if (row < 0 || row >= g_nrows || lane < 0 || lane >= LANES) return '.';
+    return g_track[row][lane];
 }
 static float tile_top(char t) { return t == '.' ? -100.0f : (t >= 'A' && t <= 'Z') ? 1.0f : 0.0f; }
 
@@ -105,12 +135,22 @@ static void quad(const float p[4][3], uint32_t c) {
         g_v[g_n++] = (vtx_t){ q[0], q[1], q[2], nx, ny, nz, c };
     }
 }
+/* Arkanoid look: bright top, darker sides (bevel), from one base colour. */
+static uint32_t shade(uint32_t c, int add) {
+    int a = (c >> 24) & 255, r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    r += add; g += add; b += add;
+    if (r < 0) r = 0; if (r > 255) r = 255;
+    if (g < 0) g = 0; if (g > 255) g = 255;
+    if (b < 0) b = 0; if (b > 255) b = 255;
+    return ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+}
 static void box(float x0, float x1, float y0, float y1, float z0, float z1, uint32_t c) {
     float top[4][3]   = { {x0,y1,z0}, {x0,y1,z1}, {x1,y1,z1}, {x1,y1,z0} };
     float front[4][3] = { {x0,y0,z0}, {x0,y1,z0}, {x1,y1,z0}, {x1,y0,z0} };
     float left[4][3]  = { {x0,y0,z1}, {x0,y1,z1}, {x0,y1,z0}, {x0,y0,z0} };
     float right[4][3] = { {x1,y0,z0}, {x1,y1,z0}, {x1,y1,z1}, {x1,y0,z1} };
-    quad(top, c); quad(front, c); quad(left, c); quad(right, c);
+    uint32_t side = shade(c, -28);
+    quad(top, shade(c, 30)); quad(front, side); quad(left, side); quad(right, side);
 }
 
 /* ---- matrices (column form: clip = M * v) --------------------------------- */
@@ -598,12 +638,19 @@ int main(void) {
             for (int i = 0; i < FX_COUNT; i++) roads_fx[i].enabled = fx[i] == '1';
     }
 
+    /* Level selection: ROADS_LEVEL=2 starts directly in the harder level
+     * (used for manual checks); the deterministic capture path always uses
+     * level 1 so the pixel tests stay stable. */
+    set_level(0);
+    if (getenv("ROADS_LEVEL") && getenv("ROADS_LEVEL")[0] == '2') set_level(1);
+
     float ship_x = 0, ship_y = 0, vy = 0, z = 0;
+    int on_ground = 1; /* single jump: only true while resting on a tile */
     int dead = 0, won = 0, running = 1;
     uint32_t cap_now = cap_base;
     uint32_t last = SDL_GetTicks(), fps_t = last, frames = 0;
     float fps = 0;
-    uint32_t dead_since = 0;
+    uint32_t dead_since = 0, won_since = 0;
     int space_prev = 0, space_press = 0;
     typedef struct { float x, y, z, vx, vy, vz, life, size; } part_t;
     static part_t parts[256];
@@ -628,7 +675,9 @@ int main(void) {
             cap_frame++;
             dt = (float)dt_ms / 1000.0f;
             for (int i = 0; i < FX_COUNT; i++) roads_fx[i].enabled = c->mask[i] == '1';
+            set_level(0); /* captures always show level 1 for stable pixels */
             ship_x = 0; ship_y = 0; vy = 0; z = 16.5f * TILE_LEN;
+            on_ground = 1;
             dead = c->crash; won = 0; nparts = 0;
             g_shake_x = g_shake_y = 0;
             if (dead) {
@@ -653,8 +702,18 @@ int main(void) {
                 if (e.type == SDL_QUIT) running = 0;
                 if (e.type != SDL_KEYDOWN) continue;
                 if (e.key.keysym.sym == SDLK_ESCAPE) { running = 0; continue; }
-                if (e.key.keysym.sym == SDLK_r) { ship_x = ship_y = vy = z = 0; dead = won = 0; continue; }
+                if (e.key.keysym.sym == SDLK_r) { ship_x = ship_y = vy = z = 0; on_ground = 1; dead = won = 0; nparts = 0; g_shake_x = g_shake_y = 0; continue; }
                 if (e.key.keysym.sym == SDLK_t) { sound_on = !sound_on; hle_dsound_set_master(sound_on ? 1.0f : 0.0f); continue; }
+                /* Level keys: 1/2 jump straight to a level, n advances after a win. */
+                if (e.key.keysym.sym == SDLK_1) { set_level(0); ship_x = ship_y = vy = z = 0; on_ground = 1; dead = won = 0; nparts = 0; g_shake_x = g_shake_y = 0; continue; }
+                if (e.key.keysym.sym == SDLK_2) { set_level(1); ship_x = ship_y = vy = z = 0; on_ground = 1; dead = won = 0; nparts = 0; g_shake_x = g_shake_y = 0; continue; }
+                if (e.key.keysym.sym == SDLK_n && won) {
+                    if (g_level == 0) set_level(1); else set_level(0);
+                    ship_x = ship_y = vy = z = 0; on_ground = 1; dead = won = 0; nparts = 0;
+                    g_shake_x = g_shake_y = 0;
+                    if (sound_on && restart_buf) call("IDirectSoundBuffer::Play", 4, (uint32_t[]){ restart_buf, 0, 0, 0 });
+                    continue;
+                }
                 for (int i = 0; i < FX_COUNT; i++)
                     if (roads_fx[i].key == e.key.keysym.sym) { roads_fx[i].enabled ^= 1; break; }
             }
@@ -669,21 +728,62 @@ int main(void) {
         space_press = space_now && !space_prev;
         space_prev = space_now;
 
-        /* ---- gameplay (not in deterministic capture mode) ---- */
+        /* ---- gameplay (not in deterministic capture mode) ----
+         * Jump rule: a jump (Space) is only allowed while resting on the
+         * ground or a raised platform.  Once airborne, further presses do
+         * nothing until the ship lands again (no Flappy-Bird multi-jump). */
         if (!capture_mode && !dead && !won) {
             if (k[SDL_SCANCODE_LEFT]) ship_x -= 5 * dt;
             if (k[SDL_SCANCODE_RIGHT]) ship_x += 5 * dt;
-            if (space_press) { vy = 6.0f; if (sound_on && flap_buf) call("IDirectSoundBuffer::Play", 4, (uint32_t[]){ flap_buf, 0, 0, 0 }); }
+            if (space_press && on_ground) { vy = 6.0f; on_ground = 0; if (sound_on && flap_buf) call("IDirectSoundBuffer::Play", 4, (uint32_t[]){ flap_buf, 0, 0, 0 }); }
             vy -= 24.0f * dt;
             ship_y += vy * dt;
-            z += SPEED * dt;
+            z += level_speed() * dt;
             int row = (int)floorf(z / TILE_LEN), lane = (int)floorf(ship_x + LANES * 0.5f);
             float ground = tile_top(tile_at(row, lane));
-            if (ship_y < ground && ship_y > ground - 0.3f && vy <= 0) { ship_y = ground; vy = 0; }
+            if (ground < -50.0f) {
+                on_ground = 0; /* over a gap: airborne by definition */
+            } else if (ship_y < ground && ship_y > ground - 0.3f && vy <= 0) {
+                ship_y = ground; vy = 0; on_ground = 1;
+            } else if (ship_y <= ground + 0.02f && vy <= 0 && ship_y >= ground - 0.02f) {
+                ship_y = ground; vy = 0; on_ground = 1;
+            } else if (ship_y > ground + 0.02f) {
+                on_ground = 0;
+            }
             int nrow = (int)floorf((z + 0.4f) / TILE_LEN);
             if (tile_top(tile_at(nrow, lane)) > ship_y + 0.05f && nrow != row) { dead = 1; dead_since = now; expl_x = ship_x; expl_y = ship_y; expl_z = z; nparts = 0; if (sound_on && crash_buf) call("IDirectSoundBuffer::Play", 4, (uint32_t[]){ crash_buf, 0, 0, 0 }); }
             if (ship_y < -8) { dead = 1; dead_since = now; expl_x = ship_x; expl_y = ship_y; expl_z = z; nparts = 0; if (sound_on && crash_buf) call("IDirectSoundBuffer::Play", 4, (uint32_t[]){ crash_buf, 0, 0, 0 }); }
-            if (row >= NROWS + 2) { won = 1; if (sound_on && goal_buf) call("IDirectSoundBuffer::Play", 4, (uint32_t[]){ goal_buf, 0, 0, 0 }); }
+            if (row >= g_nrows + 2) {
+                won = 1; won_since = now; nparts = 0;
+                /* Celebration particles: golden fountain at the ship. */
+                for (int i = 0; i < 128; i++) {
+                    float a = (float)i * 13.0f * 3.14159f / 128.0f;
+                    float sp = 5.0f + (float)(i % 16) * 0.5f;
+                    parts[i].x = ship_x; parts[i].y = ship_y + 0.5f; parts[i].z = z + 0.6f;
+                    parts[i].vx = cosf(a) * sp; parts[i].vy = 4.0f + (float)(i % 8); parts[i].vz = sinf(a) * sp * 0.3f;
+                    parts[i].life = 1.5f; parts[i].size = 2.0f + (float)(i % 6);
+                }
+                nparts = 128;
+                if (sound_on && goal_buf) call("IDirectSoundBuffer::Play", 4, (uint32_t[]){ goal_buf, 0, 0, 0 });
+            }
+        } else if (!capture_mode && won) {
+            /* Goal celebration drifts on while the overlay fades in; Space
+             * (after the same 0.3 s lock as a crash) advances: level 1 -> the
+             * harder level 2, level 2 -> back to level 1. */
+            for (int i = 0; i < nparts; i++) {
+                part_t *p = &parts[i];
+                p->x += p->vx * dt; p->y += p->vy * dt; p->z += p->vz * dt;
+                p->vy -= 8.0f * dt;
+                p->life -= dt * 0.5f;
+                if (p->life < 0) p->life = 0;
+            }
+            g_shake_x = g_shake_y = 0;
+            if (now - won_since >= 300 && space_press) {
+                if (g_level == 0) set_level(1); else set_level(0);
+                ship_x = ship_y = vy = z = 0; on_ground = 1; dead = won = 0; nparts = 0;
+                g_shake_x = g_shake_y = 0;
+                if (sound_on && restart_buf) call("IDirectSoundBuffer::Play", 4, (uint32_t[]){ restart_buf, 0, 0, 0 });
+            }
         } else if (!capture_mode && dead) {
             if (nparts < 256 && (now - dead_since) < 500 && (nparts % 4) == 0) {
                 for (int i = 0; i < 4 && nparts < 256; i++) {
@@ -701,13 +801,16 @@ int main(void) {
             g_shake_x = amp * sinf((float)now * 0.09f);
             g_shake_y = amp * cosf((float)now * 0.11f);
             if (now - dead_since >= 300 && space_press) {
-                ship_x = ship_y = vy = 0; z = 0; dead = 0; won = 0; nparts = 0;
+                ship_x = ship_y = vy = 0; z = 0; on_ground = 1; dead = 0; won = 0; nparts = 0;
                 g_shake_x = g_shake_y = 0;
                 if (sound_on && restart_buf) call("IDirectSoundBuffer::Play", 4, (uint32_t[]){ restart_buf, 0, 0, 0 });
             }
         }
 
-        /* ---- geometry ---- */
+        /* ---- geometry: Arkanoid blocks with visible gaps ----
+         * Each road block stands slightly apart from its neighbours (wider
+         * insets in x and z), so the track reads as separate bricks. The
+         * bevel shading in box() adds the Arkanoid top-light look. */
         g_n = 0;
         int first = (int)floorf(z / TILE_LEN) - 2;
         for (int r = first; r < first + 60; r++)
@@ -715,8 +818,18 @@ int main(void) {
                 char t = tile_at(r, l);
                 if (t == '.') continue;
                 float x0 = l - LANES * 0.5f, z0 = r * TILE_LEN, top = tile_top(t);
-                box(x0 + 0.03f, x0 + 0.97f, top - 0.35f, top, z0 + 0.05f, z0 + TILE_LEN - 0.05f, tile_color(t));
+                box(x0 + 0.07f, x0 + 0.93f, top - 0.35f, top, z0 + 0.10f, z0 + TILE_LEN - 0.10f, tile_color(t));
             }
+        /* Level-end gate: a golden finish line with two posts and a beam at
+         * the last row, so the end of the level is visible from far away. */
+        {
+            float gz0 = (float)g_nrows * TILE_LEN;
+            float gx0 = -LANES * 0.5f, gx1 = LANES * 0.5f;
+            box(gx0, gx1, -0.05f, 0.06f, gz0, gz0 + 0.4f, 0xFFFFD700u);
+            box(gx0, gx0 + 0.3f, 0.0f, 3.0f, gz0, gz0 + 0.4f, 0xFFFFD700u);
+            box(gx1 - 0.3f, gx1, 0.0f, 3.0f, gz0, gz0 + 0.4f, 0xFFFFD700u);
+            box(gx0, gx1, 2.7f, 3.0f, gz0, gz0 + 0.4f, 0xFFFFD700u);
+        }
         {
             float sx = ship_x, sy = ship_y + 0.15f, sz = z + 0.6f;
             uint32_t body = dead ? 0xFF802020u : 0xFFB0B0C8u;
@@ -736,7 +849,7 @@ int main(void) {
         set_rt(post ? scene_s : bb);
         set_ds(ds);
         call("IDirect3DDevice9::Clear", 7, (uint32_t[]){ dev, 0, 0, 3, FOG_COLOR, fbits(1.0f), 0 });
-        rs(7, 1); rs(14, 1); rs(22, 0); rs(27, 0); rs(15, 0); rs(75, 0);
+        rs(7, 1); rs(14, 1); rs(22, 1); rs(27, 0); rs(15, 0); rs(75, 0); /* 22 = CULLMODE, NONE = 1 (0 ist kein gueltiges D3DCULL) */
         for (uint32_t s = 0; s < 4; s++) settex(s, 0);
 
         if (roads_fx[FX_DIRLIGHT].enabled || roads_fx[FX_POINTLIGHT].enabled || roads_fx[FX_SPOTLIGHT].enabled || roads_fx[FX_MULTILIGHT].enabled) {
@@ -786,12 +899,14 @@ int main(void) {
         for (uint32_t s = 1; s < 4; s++) settex(s, 0);
         sts(0, 1, 2); sts(0, 2, 0);
 
-        /* ship shadow (part of the reflection/stencil effect) */
+        /* ship shadow (part of the reflection/stencil effect).
+         * Hidden when there is no ground (gap) or when the ship itself is
+         * below the road surface: the shadow would then float above the ship. */
         if (roads_fx[FX_STENCIL].enabled) {
             int lane = (int)floorf(ship_x + LANES * 0.5f), row = (int)floorf((z + 0.6f) / TILE_LEN);
             float gy = tile_top(tile_at(row, lane));
-            if (gy > -50) {
-                float h = ship_y - gy, a = h < 0 ? 0.55f : 0.55f / (1.0f + h);
+            if (gy > -50.0f && ship_y >= gy) {
+                float h = ship_y - gy, a = 0.55f / (1.0f + h);
                 uint32_t col = (uint32_t)(a * 255.0f) << 24;
                 float sx = ship_x, sz = z + 0.6f, y = gy + 0.01f;
                 vtx_t q[6] = { {sx-0.45f,y,sz-0.6f,0,1,0,col}, {sx-0.45f,y,sz+0.6f,0,1,0,col}, {sx+0.45f,y,sz+0.6f,0,1,0,col},
@@ -864,6 +979,36 @@ int main(void) {
                     memcpy(&v[j][4], &c, 4);
                     v[j][5] = 0; v[j][6] = 0;
                     (void)s;
+                }
+                memcpy(gv, v, (size_t)cnt * 28);
+                call("IDirect3DDevice9::DrawPrimitiveUP", 5, (uint32_t[]){ dev, 5, (uint32_t)cnt, A(gv), 28 });
+            }
+            rs(27, 0); rs(14, 1);
+            call("IDirect3DDevice9::SetRenderState", 3, (uint32_t[]){ dev, 75, 0 });
+        }
+
+        /* ---- goal celebration: golden fountain plus a fading overlay ---- */
+        if (won && nparts > 0) {
+            float el = 1.0f - (float)(now - won_since) / 3000.0f;
+            if (el < 0) el = 0;
+            rs(27, 1); rs(19, 1); rs(20, 2); rs(14, 0);
+            call("IDirect3DDevice9::SetRenderState", 3, (uint32_t[]){ dev, 75, 1 });
+            call("IDirect3DDevice9::SetRenderState", 3, (uint32_t[]){ dev, 76, 0 });
+            float c7[4] = { 1, 1, 1, el };
+            vsconst(7, c7, 1);
+            call("IDirect3DDevice9::SetFVF", 2, (uint32_t[]){ dev, 0x144 });
+            shaders(0, 0);
+            for (int i = 0; i < nparts; i += 256) {
+                int cnt = nparts - i < 256 ? nparts - i : 256;
+                float v[256][7];
+                for (int j = 0; j < cnt; j++) {
+                    part_t *p = &parts[i + j];
+                    v[j][0] = p->x - 0.5f; v[j][1] = p->y - 0.5f; v[j][2] = 0; v[j][3] = 1;
+                    uint32_t g = (uint32_t)(200 * p->life * el + 55);
+                    if (g > 255) g = 255;
+                    uint32_t c = 0xFF000000u | (255u << 16) | (g << 8) | 0x20u;
+                    memcpy(&v[j][4], &c, 4);
+                    v[j][5] = 0; v[j][6] = 0;
                 }
                 memcpy(gv, v, (size_t)cnt * 28);
                 call("IDirect3DDevice9::DrawPrimitiveUP", 5, (uint32_t[]){ dev, 5, (uint32_t)cnt, A(gv), 28 });
@@ -970,6 +1115,26 @@ int main(void) {
         rs(27, roads_fx[FX_BLEND].enabled ? 1 : 0); rs(19, 5); rs(20, 6);
         rect(60, 56, 88, 84, 0x8000FF00u);
         rs(27, 0);
+        /* Level indicator (top right): one gold tile for level 1, two for the
+         * harder level 2, so the active level is always visible. */
+        rect(600, 16, 613, 29, 0xFFFFD700u);
+        rect(616, 16, 629, 29, g_level == 1 ? 0xFFFFD700u : 0xFF404040u);
+        /* Goal overlay: fade the scene towards white and draw a golden
+         * banner with a dark core.  Only in the live game (capture never
+         * sets won), so the pixel tests stay deterministic. */
+        if (won && !capture_mode) {
+            float t = (float)(now - won_since) / 1200.0f;
+            if (t > 1.0f) t = 1.0f;
+            if (t > 0.0f) {
+                rs(27, 1); rs(19, 5); rs(20, 6);
+                rect(0, 0, W, H, ((uint32_t)(t * 110.0f) << 24) | 0xFFFFFFu);
+                rs(27, 0);
+            }
+            uint32_t banner = (((now - won_since) / 400) % 2 == 0) ? 0xFFFFD700u : 0xFFFFEFA0u;
+            rect(200, 200, 440, 280, banner);
+            rect(210, 210, 430, 270, 0xFF101010u);
+            rect(220, 232, 420, 248, 0xFFFFD700u);
+        }
         rs(ROADS_RS_FOGENABLE, 0);
         call("IDirect3DDevice9::EndScene", 1, (uint32_t[]){ dev });
         set_ds(ds);
@@ -990,8 +1155,9 @@ int main(void) {
                 else nnb++;
             }
             char title[256];
-            snprintf(title, sizeof title, "A Game With Roads in the Sky (D3D9 HLE) | OK %d  HLE missing %d  n.b. %d %s",
-                     nok, nhle, nnb, won ? "| GOAL! R" : dead ? "| CRASH! R" : "");
+            snprintf(title, sizeof title, "A Game With Roads in the Sky (D3D9 HLE) | Level %d | OK %d  HLE missing %d  n.b. %d %s",
+                     g_level + 1, nok, nhle, nnb,
+                     won ? (g_level == 0 ? "| GOAL! Space = Level 2" : "| GOAL! Space = Level 1") : dead ? "| CRASH! R" : "");
             SDL_SetWindowTitle(win, title);
         }
     }

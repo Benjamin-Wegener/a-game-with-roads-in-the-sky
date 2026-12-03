@@ -30,10 +30,12 @@ ROADS_EFFECTS=000000000000000000000000000000000 sh build.sh
 
 ## Controls
 
-- Space: flap (one upward thrust per press); gravity pulls the ship down and
-  forward motion is automatic.
+- Space: jump, only from the ground; gravity pulls the ship down and forward
+  motion is automatic.
 - Left / Right: steer.
 - After a crash, one Space press restarts (0.3 s lock so the crash is visible).
+- After the goal, Space or N continues to the other level; 1 / 2 select a level.
+  Level 2 is longer, narrower and faster.
 - R: restart, T: mute, Esc: quit.
 - Effect keys (digits and letters) toggle each effect; the HUD grid shows
   green = OK, red = HLE missing, grey = not built, dimmed = toggled off.
@@ -41,6 +43,7 @@ ROADS_EFFECTS=000000000000000000000000000000000 sh build.sh
 ## Environment
 
 - `ROADS_EFFECTS`: 33 characters of `1`/`0`, the start state of each effect.
+- `ROADS_LEVEL=2`: start in the second level.
 - `ROADS_SHOT`: directory for deterministic captured PPM frames.
 - `ROADS_CASES`: internal `name/<33-char mask>;<scene>` list used by the pixel
   checks; `ROADS_NOSHAKE` freezes the crash camera for the shock-wave check.
@@ -56,6 +59,11 @@ This game is a test program for the HLE:
 
 - [d3d9-hle](https://github.com/Benjamin-Wegener/d3d9-hle) - the Direct3D 9 HLE
 - [agent-dispatcher](https://github.com/Benjamin-Wegener/agent-dispatcher) - the dispatcher used to develop it
+
+## How it was built
+
+The game was written by AI coding agents, handed out, reviewed and merged with
+[agent-dispatcher](https://github.com/Benjamin-Wegener/agent-dispatcher). No agent merged its own work.
 
 ## Licence
 
